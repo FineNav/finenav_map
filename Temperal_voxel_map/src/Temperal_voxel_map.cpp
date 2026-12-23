@@ -9,13 +9,16 @@
 namespace Temperal_voxel_map {
 
 void TemperalVoxelMap::configure(const ConfigType& config) {
+    const double resolved_height = config.map_height > 0.0 ? config.map_height : config.map_length;
     const bool shape_changed = !configured_ || map_length_ != config.map_length ||
+                               map_height_ != resolved_height ||
                                resolution_ != config.resolution;
 
     cloud_topic_ = config.cloud_topic;
     input_frame_ = config.input_frame;
     map_frame_ = config.map_frame;
     map_length_ = config.map_length;
+    map_height_ = resolved_height;
     resolution_ = config.resolution;
     decay_time_sec_ = config.decay_time_sec;
     observation_policy_.max_buffer_size =
@@ -28,16 +31,16 @@ void TemperalVoxelMap::configure(const ConfigType& config) {
 
     if (shape_changed) {
         grid_.configure(GridMapConfig{
-            {map_length_, map_length_, map_length_}, resolution_, {0.0, 0.0, 0.0}});
+            {map_length_, map_length_, map_height_}, resolution_, {0.0, 0.0, 0.0}});
         active_cells_.clear();
     }
     configured_ = true;
 
     RCLCPP_INFO(logger_,
-                "TemperalVoxelMap configured: topic='%s', frames='%s'/'%s', length=%.2f m, "
+                "TemperalVoxelMap configured: topic='%s', frames='%s'/'%s', size=%.2fx%.2fx%.2f m, "
                 "resolution=%.3f m, decay=%.2f s",
                 cloud_topic_.c_str(), input_frame_.c_str(), map_frame_.c_str(),
-                map_length_, resolution_, decay_time_sec_);
+                map_length_, map_length_, map_height_, resolution_, decay_time_sec_);
 }
 
 void TemperalVoxelMap::selfManage(finenav::core::MapRuntime& runtime) {
@@ -161,6 +164,15 @@ void TemperalVoxelMap::shiftWindowTo(const finenav::common::Position3D& position
         }
     }
     active_cells_ = std::move(shifted_cells);
+}
+
+void TemperalVoxelMap::forEachOccupied(
+    const std::function<void(const finenav::common::Position3D&)>& fn) const {
+    for (const auto& index : active_cells_) {
+        if (grid_.isInside(index) && grid_.at(index).occupied) {
+            fn(grid_.getPosition(index));
+        }
+    }
 }
 
 bool TemperalVoxelMap::isOccupied(const finenav::common::Position3D& position) const {

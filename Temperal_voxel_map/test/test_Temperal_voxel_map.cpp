@@ -108,4 +108,42 @@ TEST(TemperalVoxelMap, UpdatesActiveIndicesWhenWindowRolls) {
     EXPECT_EQ(map.occupiedCellCount(), 0U);
 }
 
+TEST(TemperalVoxelMap, SupportsIndependentMapHeight) {
+    Temperal_voxel_map::TemperalVoxelMap map;
+    Temperal_voxel_map::Params params;
+    params.map_length = 10.0;
+    params.map_height = 4.0;
+    params.resolution = 0.2;
+    params.decay_time_sec = 1.0;
+    map.configure(params);
+
+    const auto bounds = map.getWindowBounds();
+    EXPECT_NEAR(bounds.max.x - bounds.min.x, 10.0, 0.25);
+    EXPECT_NEAR(bounds.max.z - bounds.min.z, 4.0, 0.25);
+    EXPECT_TRUE(map.isInside({4.0, 0.0, 1.5}));
+    EXPECT_FALSE(map.isInside({0.0, 0.0, 3.0}));
+}
+
+TEST(TemperalVoxelMap, ForEachOccupiedVisitsActiveVoxels) {
+    auto map = configuredMap();
+    const auto t0 = Temperal_voxel_map::TemperalVoxelMap::Clock::time_point{};
+    map.insertPointCloud(onePointCloud("map", 1.0F, 2.0F, 3.0F), identityState(), t0);
+
+    std::size_t count = 0;
+    finenav::common::Position3D visited{};
+    map.forEachOccupied([&](const finenav::common::Position3D& p) {
+        ++count;
+        visited = p;
+    });
+    EXPECT_EQ(count, 1U);
+    EXPECT_NEAR(visited.x, 1.0, 1e-6);
+    EXPECT_NEAR(visited.y, 2.0, 1e-6);
+    EXPECT_NEAR(visited.z, 3.0, 1e-6);
+
+    map.pruneExpiredCells(t0 + std::chrono::milliseconds(1100));
+    count = 0;
+    map.forEachOccupied([&](const finenav::common::Position3D&) { ++count; });
+    EXPECT_EQ(count, 0U);
+}
+
 }  // namespace

@@ -21,9 +21,16 @@ Temperal_voxel_map:
     type: double
     default_value: 20.0
     read_only: true
-    description: Length of the cubic rolling window in metres.
+    description: Horizontal length (X and Y) of the rolling window in metres.
     validation:
       gt<>: [0.0]
+  map_height:
+    type: double
+    default_value: 0.0
+    read_only: true
+    description: Vertical height (Z) of the rolling window in metres. Zero falls back to map_length.
+    validation:
+      gt_eq<>: [0.0]
   resolution:
     type: double
     default_value: 0.2
