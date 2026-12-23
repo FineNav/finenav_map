@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <unordered_set>
 
@@ -57,6 +58,7 @@ public:
     finenav::common::Position3D getWindowCenter() const {
         return grid_.getWindowCenter();
     }
+    double getResolution() const noexcept { return grid_.getResolution(); }
     void shiftWindowTo(const finenav::common::Position3D& position);
 
     void insertPointCloud(const sensor_msgs::msg::PointCloud2& cloud,
@@ -66,6 +68,9 @@ public:
 
     bool isOccupied(const finenav::common::Position3D& position) const;
     std::size_t occupiedCellCount() const noexcept { return active_cells_.size(); }
+
+    void forEachOccupied(
+        const std::function<void(const finenav::common::Position3D&)>& fn) const;
 
 private:
     void insertPoint(const finenav::common::Position3D& position,
@@ -78,6 +83,7 @@ private:
     std::string input_frame_{"base_link"};
     std::string map_frame_{"map"};
     double map_length_{20.0};
+    double map_height_{0.0};
     double resolution_{0.2};
     double decay_time_sec_{5.0};
     finenav::core::ObservationBufferPolicy observation_policy_{};
