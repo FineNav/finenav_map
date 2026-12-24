@@ -21,9 +21,16 @@ Temperal_voxel_map:
     type: double
     default_value: 20.0
     read_only: true
-    description: Length of the cubic rolling window in metres.
+    description: Horizontal length (X and Y) of the rolling window in metres.
     validation:
       gt<>: [0.0]
+  map_height:
+    type: double
+    default_value: 0.0
+    read_only: true
+    description: Vertical height (Z) of the rolling window in metres. Zero falls back to map_length.
+    validation:
+      gt_eq<>: [0.0]
   resolution:
     type: double
     default_value: 0.2
@@ -31,6 +38,35 @@ Temperal_voxel_map:
     description: Voxel edge length in metres.
     validation:
       gt<>: [0.0]
+  ground_filter_enabled:
+    type: bool
+    default_value: false
+    description: Enable polar CZM + R-GPF + GLE ground filtering before voxel insertion.
+  sensor_height:
+    type: double
+    default_value: 0.125
+    description: Sensor height above the robot ground anchor in metres.
+    validation:
+      gt_eq<>: [0.0]
+  ground_uprightness_thr:
+    type: double
+    default_value: 0.94
+    description: Minimum absolute ground-plane normal Z component.
+    validation:
+      gt<>: [0.0]
+      lt_eq<>: [1.0]
+  ground_th_dist:
+    type: double
+    default_value: 0.08
+    description: Point-to-ground-plane distance threshold in metres.
+    validation:
+      gt<>: [0.0]
+  ground_min_sector_points:
+    type: int
+    default_value: 5
+    description: Minimum points required to segment a polar sector.
+    validation:
+      gt_eq<>: [3]
   decay_time_sec:
     type: double
     default_value: 5.0
@@ -65,3 +101,9 @@ Temperal_voxel_map:
     description: Expected cloud rate for starvation warnings, zero disables them.
     validation:
       gt_eq<>: [0.0]
+  ground_obstacle_min_hits:
+    type: int
+    default_value: 1
+    description: Minimum non-ground hits in a voxel before marking it occupied when ground_filter_enabled is true.
+    validation:
+      gt_eq<>: [1]

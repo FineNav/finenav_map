@@ -9,15 +9,25 @@
 namespace Temperal_voxel_map {
 
 void TemperalVoxelMap::configure(const ConfigType& config) {
+    const double resolved_height = config.map_height > 0.0 ? config.map_height : config.map_length;
     const bool shape_changed = !configured_ || map_length_ != config.map_length ||
+                               map_height_ != resolved_height ||
                                resolution_ != config.resolution;
 
     cloud_topic_ = config.cloud_topic;
     input_frame_ = config.input_frame;
     map_frame_ = config.map_frame;
     map_length_ = config.map_length;
+    map_height_ = resolved_height;
     resolution_ = config.resolution;
     decay_time_sec_ = config.decay_time_sec;
+    ground_filter_enabled_ = config.ground_filter_enabled;
+    ground_obstacle_min_hits_ =
+        static_cast<std::uint32_t>(std::max<int64_t>(1, config.ground_obstacle_min_hits));
+    ground_params_.sensor_height = config.sensor_height;
+    ground_params_.uprightness_thr = config.ground_uprightness_thr;
+    ground_params_.th_dist = config.ground_th_dist;
+    ground_params_.min_sector_points = config.ground_min_sector_points;
     observation_policy_.max_buffer_size =
         config.max_buffer_size > 0
             ? static_cast<std::size_t>(config.max_buffer_size)
@@ -28,16 +38,16 @@ void TemperalVoxelMap::configure(const ConfigType& config) {
 
     if (shape_changed) {
         grid_.configure(GridMapConfig{
-            {map_length_, map_length_, map_length_}, resolution_, {0.0, 0.0, 0.0}});
+            {map_length_, map_length_, map_height_}, resolution_, {0.0, 0.0, 0.0}});
         active_cells_.clear();
     }
     configured_ = true;
 
     RCLCPP_INFO(logger_,
-                "TemperalVoxelMap configured: topic='%s', frames='%s'/'%s', length=%.2f m, "
+                "TemperalVoxelMap configured: topic='%s', frames='%s'/'%s', size=%.2fx%.2fx%.2f m, "
                 "resolution=%.3f m, decay=%.2f s",
                 cloud_topic_.c_str(), input_frame_.c_str(), map_frame_.c_str(),
-                map_length_, resolution_, decay_time_sec_);
+                map_length_, map_length_, map_height_, resolution_, decay_time_sec_);
 }
 
 void TemperalVoxelMap::selfManage(finenav::core::MapRuntime& runtime) {
@@ -86,6 +96,23 @@ void TemperalVoxelMap::insertPointCloud(const sensor_msgs::msg::PointCloud2& clo
         sensor_msgs::PointCloud2ConstIterator<float> iter_x(cloud, "x");
         sensor_msgs::PointCloud2ConstIterator<float> iter_y(cloud, "y");
         sensor_msgs::PointCloud2ConstIterator<float> iter_z(cloud, "z");
+        if (!ground_filter_enabled_) {
+            for (; iter_x != iter_x.end(); ++iter_x, ++iter_y, ++iter_z) {
+                if (!std::isfinite(*iter_x) || !std::isfinite(*iter_y) ||
+                    !std::isfinite(*iter_z)) {
+                    continue;
+                }
+                Eigen::Vector3d point(*iter_x, *iter_y, *iter_z);
+                if (in_input_frame) {
+                    point = orientation * point + translation;
+                }
+                insertPoint({point.x(), point.y(), point.z()}, now);
+            }
+            return;
+        }
+
+        std::vector<Eigen::Vector3d> pts_map;
+        pts_map.reserve(cloud.width * cloud.height);
         for (; iter_x != iter_x.end(); ++iter_x, ++iter_y, ++iter_z) {
             if (!std::isfinite(*iter_x) || !std::isfinite(*iter_y) ||
                 !std::isfinite(*iter_z)) {
@@ -95,7 +122,44 @@ void TemperalVoxelMap::insertPointCloud(const sensor_msgs::msg::PointCloud2& clo
             if (in_input_frame) {
                 point = orientation * point + translation;
             }
-            insertPoint({point.x(), point.y(), point.z()}, now);
+            pts_map.push_back(point);
+        }
+
+        const auto result = segmentGroundPolar(pts_map, translation, ground_params_);
+        for (std::size_t i = 0; i < pts_map.size(); ++i) {
+            const uint8_t lbl = result.labels[i];
+            if (lbl == static_cast<uint8_t>(PointSemantic::kUnlabeled)) {
+                continue;
+            }
+            const finenav::common::Position3D pos{pts_map[i].x(), pts_map[i].y(), pts_map[i].z()};
+            if (!grid_.isInside(pos)) {
+                continue;
+            }
+            const GridIndex index = grid_.getIndex(pos);
+            auto& voxel = grid_.at(index);
+            // Reset stale votes if this voxel expired before being pruned.
+            if (decay_time_sec_ > 0.0 && voxel.last_update != Clock::time_point{} &&
+                std::chrono::duration<double>(now - voxel.last_update).count() > decay_time_sec_) {
+                voxel = Voxel{};
+            }
+            constexpr std::uint32_t kMaxVote = 12;
+            if (lbl == static_cast<uint8_t>(PointSemantic::kGround)) {
+                if (voxel.ground_hits < kMaxVote) ++voxel.ground_hits;
+                if (voxel.obstacle_hits > 0) --voxel.obstacle_hits;
+            } else {
+                if (voxel.obstacle_hits < kMaxVote) ++voxel.obstacle_hits;
+                if (voxel.ground_hits > 0) --voxel.ground_hits;
+            }
+            voxel.z_height = static_cast<float>(pos.z);
+            voxel.last_update = now;
+            const bool is_obs = (voxel.obstacle_hits >= ground_obstacle_min_hits_ &&
+                                 voxel.obstacle_hits > voxel.ground_hits);
+            voxel.occupied = is_obs;
+            if (is_obs) {
+                active_cells_.insert(index);
+            } else {
+                active_cells_.erase(index);
+            }
         }
     } catch (const std::exception& error) {
         RCLCPP_WARN(logger_, "TemperalVoxelMap: dropping malformed PointCloud2: %s", error.what());
@@ -161,6 +225,15 @@ void TemperalVoxelMap::shiftWindowTo(const finenav::common::Position3D& position
         }
     }
     active_cells_ = std::move(shifted_cells);
+}
+
+void TemperalVoxelMap::forEachOccupied(
+    const std::function<void(const finenav::common::Position3D&)>& fn) const {
+    for (const auto& index : active_cells_) {
+        if (grid_.isInside(index) && grid_.at(index).occupied) {
+            fn(grid_.getPosition(index));
+        }
+    }
 }
 
 bool TemperalVoxelMap::isOccupied(const finenav::common::Position3D& position) const {

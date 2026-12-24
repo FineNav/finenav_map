@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <unordered_set>
 
@@ -12,6 +13,7 @@
 #include "Temperal_voxel_map/Temperal_voxel_map_params.hpp"
 #include "finenav_grid_map/grid_map.hpp"
 #include "Temperal_voxel_map/voxel.hpp"
+#include "Temperal_voxel_map/polar_ground_segmenter.hpp"
 
 namespace Temperal_voxel_map {
 using finenav_grid_map::GridIndex;
@@ -57,6 +59,7 @@ public:
     finenav::common::Position3D getWindowCenter() const {
         return grid_.getWindowCenter();
     }
+    double getResolution() const noexcept { return grid_.getResolution(); }
     void shiftWindowTo(const finenav::common::Position3D& position);
 
     void insertPointCloud(const sensor_msgs::msg::PointCloud2& cloud,
@@ -65,7 +68,11 @@ public:
     void pruneExpiredCells(Clock::time_point now = Clock::now());
 
     bool isOccupied(const finenav::common::Position3D& position) const;
+    bool groundFilterEnabled() const noexcept { return ground_filter_enabled_; }
     std::size_t occupiedCellCount() const noexcept { return active_cells_.size(); }
+
+    void forEachOccupied(
+        const std::function<void(const finenav::common::Position3D&)>& fn) const;
 
 private:
     void insertPoint(const finenav::common::Position3D& position,
@@ -78,8 +85,12 @@ private:
     std::string input_frame_{"base_link"};
     std::string map_frame_{"map"};
     double map_length_{20.0};
+    double map_height_{0.0};
     double resolution_{0.2};
     double decay_time_sec_{5.0};
+    bool ground_filter_enabled_{false};
+    std::uint32_t ground_obstacle_min_hits_{1};
+    PolarGroundParams ground_params_{};
     finenav::core::ObservationBufferPolicy observation_policy_{};
     rclcpp::Logger logger_{rclcpp::get_logger("TemperalVoxelMap")};
     bool configured_{false};

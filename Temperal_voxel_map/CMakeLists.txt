@@ -14,6 +14,7 @@ generate_parameter_library(Temperal_voxel_map_params config/Temperal_voxel_map.y
 
 add_library(Temperal_voxel_map SHARED
   src/Temperal_voxel_map.cpp
+  src/polar_ground_segmenter.cpp
   src/plugin_registration.cpp
 )
 target_compile_features(Temperal_voxel_map PUBLIC cxx_std_20)
